@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#1e3a8a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="클리닉출결" />
+  <link rel="manifest" href="./manifest.json" />
+  <title>클리닉 출결 체크 (카톡 공유 + ntfy + 앱 알림 + 문자)</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://t1.kakaocdn.net/kakao_js_sdk/2.7.2/kakao.min.js" crossorigin="anonymous"></script>
+  <style>
+    :root {
+      --bg: #f1f5f9; --card: #ffffff; --ink: #0f172a; --muted: #64748b; --line: #cbd5e1;
+      --navy: #1e3a8a; --ok-bg: #dcfce7; --ok-fg: #166534;
+      --late-bg: #fef3c7; --late-fg: #92400e; --abs-bg: #fee2e2; --abs-fg: #991b1b;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--ink); padding: 14px; }
+    .app { max-width: 1280px; margin: 0 auto; }
+    #installBar {
+      display: none; justify-content: space-between; align-items: center; gap: 10px;
+      background: #dbeafe; border: 1px solid #93c5fd; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; font-size: 0.9rem;
+    }
+    .topbar {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+      background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; margin-bottom: 12px;
+    }
+    .title { font-size: 1.15rem; font-weight: 800; margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .sync-dot { font-size: 0.75rem; padding: 2px 8px; border-radius: 999px; background: #dcfce7; color: #166534; font-weight: 700; }
+    .sync-dot.off { background: #fef3c7; color: #92400e; }
+    .meta { font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
+    .day-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .day-btn {
+      border: 1px solid var(--line); background: #fff; color: var(--ink);
+      padding: 7px 14px; border-radius: 8px; font-weight: 700; font-size: 0.9rem; cursor: pointer;
+    }
+    .day-btn.active { background: var(--navy); color: #fff; border-color: var(--navy); }
+    .bar-card {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+      background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px;
+    }
+    .time-inputs, .teacher-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 0.85rem; }
+    .time-item { display: flex; align-items: center; gap: 5px; font-weight: 700; }
+    .teacher-chips { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; margin-top: 4px; }
+    .t-chip {
+      background: #f8fafc; border: 1px solid var(--line); border-radius: 8px;
+      padding: 5px 9px; font-size: 0.8rem; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    }
+    .controls { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    select, input { border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-size: 0.86rem; background: #fff; color: var(--ink); }
+    button, .link-btn {
+      border: none; border-radius: 7px; padding: 6px 10px; font-size: 0.8rem; font-weight: 700;
+      cursor: pointer; text-decoration: none; display: inline-block;
+    }
+    button:active { transform: scale(0.98); }
+    .btn-navy { background: var(--navy); color: #fff; }
+    .btn-check { background: #16a34a; color: #fff; }
+    .btn-sms { background: #e0f2fe; color: #0369a1; }
+    .btn-kakao { background: #fef08a; color: #3f2e00; border: 1px solid #facc15; }
+    .btn-abs { background: var(--abs-bg); color: var(--abs-fg); }
+    .btn-ghost { background: #e2e8f0; color: var(--ink); }
+    .btn-bell { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+    .alert-panel {
+      background: #fff5f5; border: 1px solid #fca5a5; border-radius: 12px;
+      padding: 12px 14px; margin-bottom: 14px; transition: box-shadow 0.2s ease;
+    }
+    .alert-panel.flash { box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.28); }
+    .alert-header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+      font-weight: 800; color: #991b1b; font-size: 0.92rem; margin-bottom: 8px;
+    }
+    .alert-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 8px; }
+    .alert-card {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      background: #fff; border: 1px solid #fecaca; border-radius: 8px; padding: 8px 10px; font-size: 0.85rem;
+    }
+    .alert-card.done { opacity: 0.55; border-color: var(--line); }
+    .phone-sub { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+    .board { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
+    .slot-group { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+    .slot-head {
+      background: #e2e8f0; padding: 9px 12px; font-weight: 800; font-size: 0.92rem;
+      display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--line);
+    }
+    .teacher-block { border-bottom: 1px solid #e2e8f0; }
+    .teacher-block:last-child { border-bottom: none; }
+    .teacher-bar {
+      background: #f8fafc; padding: 6px 12px; font-size: 0.82rem; font-weight: 700;
+      color: var(--navy); border-bottom: 1px dashed var(--line); display: flex; justify-content: space-between;
+    }
+    table { width: 100%; border-collapse: collapse; }
+    td { padding: 7px 10px; border-bottom: 1px dotted #e2e8f0; font-size: 0.88rem; vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    .stu-name { font-weight: 700; white-space: nowrap; }
+    .time-col { width: 54px; text-align: center; font-variant-numeric: tabular-nums; font-weight: 700; font-size: 0.84rem; }
+    .st-col { width: 64px; text-align: center; }
+    .act-col { text-align: right; white-space: nowrap; }
+    .pill { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 0.74rem; font-weight: 800; }
+    .p-none { background: #f1f5f9; color: #64748b; }
+    .p-출석 { background: var(--ok-bg); color: var(--ok-fg); }
+    .p-지각 { background: var(--late-bg); color: var(--late-fg); }
+    .p-결석 { background: var(--abs-bg); color: var(--abs-fg); }
+    .add-box {
+      margin-top: 14px; background: var(--card); border: 1px solid var(--line);
+      border-radius: 12px; padding: 12px 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div id="installBar">
+      <span><strong>앱 설치 가능</strong> · 홈 화면에 추가해 태블릿·폰에서 바로 실행하세요.</span>
+      <button class="btn-navy" id="installBtn">앱 설치</button>
+    </div>
+
+    <div class="topbar">
+      <div>
+        <h1 class="title">
+          (6층) 클리닉 출석 체크표
+          <span id="syncBadge" class="sync-dot off">연결 중...</span>
+        </h1>
+        <div class="meta">
+          시작 시각 기준 <strong>10분 미만</strong> 확인 시 출석+시각 기록 · <strong>10분 이상</strong> 늦으면 앱 알림 + ntfy 푸시 + 카톡·문자
+          <span id="nowClock" style="margin-left:8px; font-weight:700; color:var(--navy);"></span>
+        </div>
+      </div>
+      <div class="day-tabs" id="dayTabs"></div>
+    </div>
+
+    <div class="bar-card">
+      <div class="time-inputs">
+        <span style="font-weight:800; color:var(--navy);" id="timeBarLabel">월요일 타임 시작 시각:</span>
+        <div class="time-item">1타임 <input type="time" id="timeSlot1" /></div>
+        <div class="time-item">2타임 <input type="time" id="timeSlot2" /></div>
+        <div class="time-item">3타임 <input type="time" id="timeSlot3" /></div>
+      </div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button class="btn-navy" onclick="saveDaySlotTimes()">이 요일 시각 저장</button>
+        <button class="btn-ghost" onclick="applySlotTimesToAllDays()">전체 요일 동일 적용</button>
+      </div>
+    </div>
+
+    <div class="bar-card">
+      <div class="teacher-form">
+        <strong style="color:var(--navy);">선생님 연락처·푸시:</strong>
+        <input id="tNameInput" type="text" placeholder="이름 (예: 류승준T)" style="width:125px;" />
+        <input id="tPhoneInput" type="tel" placeholder="휴대폰 (010-0000-0000)" style="width:150px;" />
+        <input id="tTopicInput" type="text" placeholder="ntfy 토픽 (예: math6f_ryu_1234)" style="width:190px;" />
+        <button class="btn-navy" onclick="saveTeacherContact()">저장</button>
+      </div>
+      <div class="teacher-chips" id="teacherContactChips"></div>
+    </div>
+
+    <div class="controls">
+      <div class="filters">
+        <select id="slotFilter" onchange="render()">
+          <option value="ALL">전체 타임</option>
+          <option value="1타임">1타임</option>
+          <option value="2타임">2타임</option>
+          <option value="3타임">3타임</option>
+        </select>
+        <select id="teacherFilter" onchange="render()"></select>
+        <input id="searchInput" type="text" placeholder="학생 이름 검색" oninput="render()" style="width:145px;" />
+      </div>
+      <button class="btn-ghost" onclick="resetData()">출석표 초기화</button>
+    </div>
+
+    <div class="alert-panel" id="alertPanel">
+      <div class="alert-header">
+        <span id="alertSummary">담당 선생님 지각(10분↑)·결석 알림 (0건)</span>
+        <button class="btn-bell" id="notifPermBtn" onclick="requestAppNotificationPermission()">앱 알림 켜기</button>
+      </div>
+      <div class="alert-cards" id="alertCards"></div>
+    </div>
+
+    <div class="board" id="board"></div>
+
+    <div class="add-box">
+      <strong style="font-size:0.85rem;">학생 추가:</strong>
+      <input id="addName" type="text" placeholder="이름" style="width:95px;" />
+      <select id="addDay">
+        <option value="월">월</option><option value="화">화</option><option value="수">수</option>
+        <option value="목">목</option><option value="금">금</option>
+      </select>
+      <select id="addSlot">
+        <option value="1타임">1타임</option>
+        <option value="2타임">2타임</option>
+        <option value="3타임">3타임</option>
+      </select>
+      <input id="addTeacher" type="text" placeholder="담당T (예: 류승준T)" style="width:130px;" />
+      <button class="btn-navy" onclick="addStudent()">추가</button>
+    </div>
+  </div>
+
+  <script>
+    // ▼ 여기에 Supabase Project URL과 anon public key를 붙여넣으세요
+    const SUPABASE_URL = "https://brxzgtjmvbypeayrdefi.supabase.co";
+    const SUPABASE_ANON_KEY = " sb_publishable_8HIvm7MyZ5JqWdWk_pKepA_XjFFLKtP";
+    const ROW_ID = "floor6_main";
+
+    // ▼ 카카오 디벨로퍼스에서 발급받은 JavaScript 키를 넣으세요
+    const KAKAO_JS_KEY =“5b535287c2b4cd6c67eeae122072a335";
+
+    if (window.Kakao && !Kakao.isInitialized() && KAKAO_JS_KEY && !KAKAO_JS_KEY.includes("YOUR_KAKAO")) {
+      Kakao.init(KAKAO_JS_KEY);
+    }
+
+    const sb = (SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("YOUR_PROJECT_ID"))
+      ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+      : null;
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
+    let deferredPrompt = null;
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault(); deferredPrompt = e;
+      document.getElementById("installBar").style.display = "flex";
+    });
+    document.getElementById("installBtn").addEventListener("click", async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt(); await deferredPrompt.userChoice;
+      deferredPrompt = null; document.getElementById("installBar").style.display = "none";
+    });
+
+    function shareKakaoAlert(teacher, studentName, day, slot, status, time) {
+      const titleText = `[클리닉 ${status}] ${teacher} · ${studentName}`;
+      const descText = `${day}요일 ${slot} (${time} 체크)`;
+      const shareUrl = window.location.href;
+
+      if (window.Kakao && Kakao.isInitialized() && Kakao.Share) {
+        Kakao.Share.sendDefault({
+          objectType: "text",
+          text: `${titleText}\n${descText}`,
+          link: {
+            mobileWebUrl: shareUrl,
+            webUrl: shareUrl
+          }
+        });
+        return;
+      }
+
+      const plainText = `${titleText} - ${descText}`;
+      if (navigator.share) {
+        navigator.share({ title: titleText, text: plainText, url: shareUrl }).catch(() => {});
+      } else if (navigator.clipboard) {
+        navigator.clipboard.writeText(plainText).then(() => {
+          alert("카카오 키 미설정 상태라 알림 문구를 클립보드에 복사했습니다. 출결 톡방에 붙여넣어 보내세요.");
+        });
+      }
+    }
+
+    const notifiedKeys = new Set();
+
+    function updateNotifButton() {
+      const btn = document.getElementById("notifPermBtn");
+      if (!("Notification" in window)) {
+        btn.textContent = "브라우저 알림 미지원";
+        return;
+      }
+      if (Notification.permission === "granted") btn.textContent = "앱 알림 켜짐";
+      else if (Notification.permission === "denied") btn.textContent = "알림 차단됨(설정확인)";
+      else btn.textContent = "앱 알림 켜기";
+    }
+
+    async function requestAppNotificationPermission() {
+      if (!("Notification" in window)) {
+        alert("이 브라우저는 시스템 알림을 지원하지 않지만, 앱 상단 알림 창과 ntfy 푸시로 알림이 갑니다.");
+        return;
+      }
+      await Notification.requestPermission();
+      updateNotifButton();
+    }
+
+    function playAlertSoundAndFlash() {
+      const panel = document.getElementById("alertPanel");
+      panel.classList.add("flash");
+      setTimeout(() => panel.classList.remove("flash"), 1400);
+      if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.value = 880;
+          gain.gain.value = 0.08;
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 0.18);
+        }
+      } catch (_) {}
+    }
+
+    async function sendNtfyPush(teacherName, title, body) {
+      const info = state.teachers?.[teacherName];
+      const topic = typeof info === "object" ? (info.topic || "").trim() : "";
+      if (!topic) return;
+      try {
+        await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+          method: "POST",
+          headers: { "Title": title, "Priority": "high" },
+          body
+        });
+      } catch (_) {}
+    }
+
+    function triggerInAppAlert(key, teacherName, title, body) {
+      if (notifiedKeys.has(key)) return;
+      notifiedKeys.add(key);
+      playAlertSoundAndFlash();
+      sendNtfyPush(teacherName, title, body);
+
+      if ("Notification" in window && Notification.permission === "granted") {
+        try { new Notification(title, { body, tag: key }); } catch (_) {}
+      }
+    }
+
+    const LATE_THRESHOLD_MIN = 10;
+    const DAYS = ["월", "화", "수", "목", "금"];
+    const SLOTS = ["1타임", "2타임", "3타임"];
+
+    const DEFAULT_SLOT_TIMES = {
+      "월": { "1타임": "18:00", "2타임": "19:00", "3타임": "20:00" },
+      "화": { "1타임": "17:30", "2타임": "19:30", "3타임": "20:30" },
+      "수": { "1타임": "18:00", "2타임": "19:00", "3타임": "20:00" },
+      "목": { "1타임": "17:30", "2타임": "19:30", "3타임": "20:30" },
+      "금": { "1타임": "18:00", "2타임": "19:00", "3타임": "20:00" }
+    };
+
+    const DEFAULT_TEACHERS = {
+      "류승준T": { phone: "", topic: "" },
+      "조아라T": { phone: "", topic: "" }
+    };
+
+    const ROSTER_BY_DAY_SLOT_TEACHER = {
+      "월": {
+        "1타임": { "류승준T": ["김리원", "김지환", "한수민", "박채원", "윤서영", "노진안", "표정현"] },
+        "2타임": {
+          "조아라T": ["이윤서", "김도현", "강서연", "황지후", "김민서", "신희성", "박정욱"],
+          "류승준T": ["이수빈", "주하은", "김세윤", "박동건"]
+        },
+        "3타임": {
+          "조아라T": ["표다은", "윤민서", "이다예"],
+          "류승준T": ["소태웅", "한경빈", "전준형", "안준호", "김지윤", "박준범", "임가영", "이동건", "이시원"]
+        }
+      },
+      "화": {
+        "1타임": {
+          "조아라T": ["윤준식", "강준혁", "김수현"],
+          "류승준T": ["강현준", "김수형", "이희경", "김한솔", "황지웅"]
+        },
+        "2타임": {
+          "조아라T": ["전성우", "정세현", "유시윤"],
+          "류승준T": ["조승우", "전기준", "김태용", "박찬휘", "김지호", "김현서", "이태규"]
+        }
+      },
+      "수": {
+        "1타임": { "류승준T": ["김리원", "김지환", "한수민", "박채원", "윤서영", "노진안", "표정현"] },
+        "2타임": {
+          "조아라T": ["이윤서", "김도현", "강서연", "황지후", "김민서", "신희성", "박정욱"],
+          "류승준T": ["이수빈", "주하은", "김세윤", "박동건"]
+        },
+        "3타임": {
+          "조아라T": ["표다은", "윤민서", "이다예"],
+          "류승준T": ["소태웅", "한경빈", "전준형", "안준호", "김지윤", "박준범", "임가영", "이동건", "이시원"]
+        }
+      },
+      "목": {
+        "1타임": {
+          "조아라T": ["홍준이"],
+          "류승준T": ["강현도", "김수형", "이희경", "김한솔", "황지웅"]
+        },
+        "2타임": {
+          "조아라T": ["전성우", "정세현", "유시윤"],
+          "류승준T": ["조승우", "전기준", "김태용", "박찬휘", "김지호", "김현서"]
+        }
+      },
+      "금": {
+        "1타임": { "류승준T": ["김리원", "김지환", "한수민", "박채원", "윤서영", "노진안", "표정현"] },
+        "2타임": {
+          "조아라T": ["이윤서", "김도현", "강서연", "황지후", "김민서", "신희성", "박정욱"],
+          "류승준T": ["이수빈", "주하은", "김세윤", "박동건"]
+        },
+        "3타임": {
+          "조아라T": ["표다은", "윤민서", "이다예"],
+          "류승준T": ["소태웅", "한경빈", "전준형", "안준호", "김지윤", "박준범", "임가영", "이동건", "이시원"]
+        }
+      }
+    };
+
+    function normalizeTeachers(raw) {
+      const out = { ...DEFAULT_TEACHERS };
+      if (!raw || typeof raw !== "object") return out;
+      for (const [k, v] of Object.entries(raw)) {
+        if (typeof v === "string") out[k] = { phone: v, topic: "" };
+        else if (v && typeof v === "object") out[k] = { phone: v.phone || "", topic: v.topic || "" };
+      }
+      return out;
+    }
+
+    function buildInitialStudents() {
+      const list = [];
+      let idx = 1;
+      for (const day of DAYS) {
+        const slots = ROSTER_BY_DAY_SLOT_TEACHER[day] || {};
+        for (const slot of SLOTS) {
+          const teachers = slots[slot] || {};
+          for (const [teacher, names] of Object.entries(teachers)) {
+            for (const name of names) list.push({ id: `stu_${idx++}`, name, day, slot, teacher });
+          }
+        }
+      }
+      return list;
+    }
+
+    const STORAGE_KEY = "clinic_att_kakao_v1";
+    let state = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null") || {
+      students: buildInitialStudents(),
+      slotTimes: JSON.parse(JSON.stringify(DEFAULT_SLOT_TIMES)),
+      teachers: { ...DEFAULT_TEACHERS },
+      records: {}
+    };
+    state.teachers = normalizeTeachers(state.teachers);
+
+    let selectedDay = ({ 1: "월", 2: "화", 3: "수", 4: "목", 5: "금" })[new Date().getDay()] || "월";
+
+    function setSyncStatus(ok, text) {
+      const el = document.getElementById("syncBadge");
+      el.textContent = text;
+      el.className = ok ? "sync-dot" : "sync-dot off";
+    }
+
+    async function save() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if (!sb) return;
+      const { error } = await sb.from("clinic_state").upsert({
+        id: ROW_ID, data: state, updated_at: new Date().toISOString()
+      });
+      setSyncStatus(!error, error ? "동기화 오류" : "실시간 동기화됨");
+    }
+
+    async function initRealtime() {
+      if (!sb) { setSyncStatus(false, "로컬 모드 (키 미설정)"); return; }
+      const { data, error } = await sb.from("clinic_state").select("data").eq("id", ROW_ID).maybeSingle();
+      if (error) { setSyncStatus(false, "DB 연결 실패"); return; }
+      if (data && data.data) {
+        state = {
+          students: data.data.students || buildInitialStudents(),
+          slotTimes: data.data.slotTimes || JSON.parse(JSON.stringify(DEFAULT_SLOT_TIMES)),
+          teachers: normalizeTeachers(data.data.teachers),
+          records: data.data.records || {}
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        buildTeacherFilter(); syncTimeInputs(); render();
+      } else {
+        await save();
+      }
+      setSyncStatus(true, "실시간 동기화됨");
+
+      sb.channel("clinic-realtime")
+        .on("postgres_changes", { event: "*", schema: "public", table: "clinic_state", filter: `id=eq.${ROW_ID}` }, (payload) => {
+          if (payload.new && payload.new.data) {
+            state = {
+              students: payload.new.data.students || state.students,
+              slotTimes: payload.new.data.slotTimes || state.slotTimes,
+              teachers: normalizeTeachers(payload.new.data.teachers),
+              records: payload.new.data.records || state.records
+            };
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            buildTeacherFilter(); syncTimeInputs(); render();
+          }
+        })
+        .subscribe();
+    }
+
+    function resetData() {
+      notifiedKeys.clear();
+      localStorage.removeItem(STORAGE_KEY);
+      state = {
+        students: buildInitialStudents(),
+        slotTimes: JSON.parse(JSON.stringify(DEFAULT_SLOT_TIMES)),
+        teachers: { ...DEFAULT_TEACHERS },
+        records: {}
+      };
+      buildTeacherFilter(); syncTimeInputs(); save(); render();
+    }
+
+    function saveTeacherContact() {
+      const name = document.getElementById("tNameInput").value.trim();
+      const phone = document.getElementById("tPhoneInput").value.trim();
+      const topic = document.getElementById("tTopicInput").value.trim();
+      if (!name) return alert("선생님 이름을 입력하세요.");
+      state.teachers[name] = { phone, topic };
+      document.getElementById("tNameInput").value = "";
+      document.getElementById("tPhoneInput").value = "";
+      document.getElementById("tTopicInput").value = "";
+      buildTeacherFilter(); save(); render();
+    }
+
+    function editTeacherQuick(name) {
+      const cur = state.teachers[name] || { phone: "", topic: "" };
+      document.getElementById("tNameInput").value = name;
+      document.getElementById("tPhoneInput").value = cur.phone || "";
+      document.getElementById("tTopicInput").value = cur.topic || "";
+      document.getElementById("tPhoneInput").focus();
+    }
+
+    function todayStr() { return new Date().toISOString().slice(0, 10); }
+    function nowHHMM() { return new Date().toTimeString().slice(0, 5); }
+
+    function syncTimeInputs() {
+      const dayTimes = state.slotTimes[selectedDay] || DEFAULT_SLOT_TIMES[selectedDay];
+      document.getElementById("timeBarLabel").textContent = `${selectedDay}요일 타임 시작 시각:`;
+      document.getElementById("timeSlot1").value = dayTimes["1타임"] || "18:00";
+      document.getElementById("timeSlot2").value = dayTimes["2타임"] || "19:00";
+      document.getElementById("timeSlot3").value = dayTimes["3타임"] || "20:00";
+    }
+
+    function saveDaySlotTimes() {
+      state.slotTimes[selectedDay] = {
+        "1타임": document.getElementById("timeSlot1").value || "18:00",
+        "2타임": document.getElementById("timeSlot2").value || "19:00",
+        "3타임": document.getElementById("timeSlot3").value || "20:00"
+      };
+      save(); render();
+    }
+
+    function applySlotTimesToAllDays() {
+      const t1 = document.getElementById("timeSlot1").value || "18:00";
+      const t2 = document.getElementById("timeSlot2").value || "19:00";
+      const t3 = document.getElementById("timeSlot3").value || "20:00";
+      DAYS.forEach(d => { state.slotTimes[d] = { "1타임": t1, "2타임": t2, "3타임": t3 }; });
+      save(); render();
+    }
+
+    function calcLateMinutes(day, slot, checkHHMM) {
+      const startStr = state.slotTimes?.[day]?.[slot];
+      if (!startStr) return 0;
+      const [sh, sm] = startStr.split(":").map(Number);
+      const [ch, cm] = checkHHMM.split(":").map(Number);
+      return (ch * 60 + cm) - (sh * 60 + sm);
+    }
+
+    function handleConfirm(studentId) {
+      const stu = state.students.find(s => s.id === studentId);
+      if (!stu) return;
+      const t = nowHHMM();
+      const diff = calcLateMinutes(stu.day, stu.slot, t);
+      const status = diff >= LATE_THRESHOLD_MIN ? "지각" : "출석";
+      const key = `${todayStr()}_${studentId}`;
+      state.records[key] = { status, time: t, lateMins: Math.max(0, diff), acked: false };
+      if (status === "지각") {
+        triggerInAppAlert(
+          key,
+          stu.teacher,
+          `${stu.teacher} · ${stu.name} 지각`,
+          `${stu.day} ${stu.slot} ${t} 체크 (${diff}분 경과)`
+        );
+      }
+      save(); render();
+    }
+
+    function setManualStatus(studentId, status) {
+      const stu = state.students.find(s => s.id === studentId);
+      const key = `${todayStr()}_${studentId}`;
+      if (status === "clear") {
+        notifiedKeys.delete(key);
+        delete state.records[key];
+      } else {
+        const t = nowHHMM();
+        state.records[key] = { status, time: t, lateMins: 0, acked: false };
+        if (stu && status === "결석") {
+          triggerInAppAlert(
+            key,
+            stu.teacher,
+            `${stu.teacher} · ${stu.name} 결석`,
+            `${stu.day} ${stu.slot} ${t} 결석 처리`
+          );
+        }
+      }
+      save(); render();
+    }
+
+    function ackAlert(key) {
+      if (state.records[key]) { state.records[key].acked = true; save(); render(); }
+    }
+
+    function addStudent() {
+      const name = document.getElementById("addName").value.trim();
+      const teacher = document.getElementById("addTeacher").value.trim() || "담당미정";
+      if (!name) return alert("학생 이름을 입력하세요.");
+      if (teacher !== "담당미정" && !(teacher in state.teachers)) {
+        state.teachers[teacher] = { phone: "", topic: "" };
+      }
+      state.students.push({
+        id: "s_" + Date.now(), name,
+        day: document.getElementById("addDay").value,
+        slot: document.getElementById("addSlot").value, teacher
+      });
+      document.getElementById("addName").value = "";
+      buildTeacherFilter(); save(); render();
+    }
+
+    function selectDay(day) { selectedDay = day; syncTimeInputs(); render(); }
+
+    function getAllTeacherNames() {
+      const set = new Set([...Object.keys(state.teachers || {}), ...state.students.map(s => s.teacher)]);
+      return [...set].filter(Boolean);
+    }
+
+    function buildTeacherFilter() {
+      const sel = document.getElementById("teacherFilter");
+      const prev = sel.value;
+      const teachers = ["ALL", ...getAllTeacherNames()];
+      sel.innerHTML = teachers.map(t => `<option value="${t}">${t === "ALL" ? "전체 선생님" : t}</option>`).join("");
+      sel.value = teachers.includes(prev) ? prev : "ALL";
+    }
+
+    function renderTeacherChips() {
+      const names = getAllTeacherNames();
+      document.getElementById("teacherContactChips").innerHTML = names.map(name => {
+        const info = state.teachers[name] || { phone: "", topic: "" };
+        const phoneText = info.phone || "번호 미등록";
+        const topicText = info.topic ? ` · ntfy:${info.topic}` : " · 푸시 미설정";
+        return `
+          <span class="t-chip">
+            <strong>${name}</strong>
+            <span style="color:var(--muted);">${phoneText}${topicText}</span>
+            <button class="btn-ghost" style="padding:2px 6px; font-size:0.74rem;" onclick="editTeacherQuick('${name}')">수정</button>
+          </span>`;
+      }).join("");
+    }
+
+    function renderDayTabs() {
+      document.getElementById("dayTabs").innerHTML = DAYS.map(d =>
+        `<button class="day-btn ${d === selectedDay ? "active" : ""}" onclick="selectDay('${d}')">${d}요일</button>`
+      ).join("");
+    }
+
+    function render() {
+      const dStr = todayStr();
+      document.getElementById("nowClock").textContent = `(${dStr} ${nowHHMM()} 기준)`;
+      updateNotifButton();
+      renderDayTabs();
+      renderTeacherChips();
+
+      const dayTimes = state.slotTimes[selectedDay] || DEFAULT_SLOT_TIMES[selectedDay];
+      const slotFilter = document.getElementById("slotFilter").value;
+      const teacherFilter = document.getElementById("teacherFilter").value;
+      const q = document.getElementById("searchInput").value.trim();
+
+      const dayStudents = state.students.filter(s =>
+        s.day === selectedDay &&
+        (slotFilter === "ALL" || s.slot === slotFilter) &&
+        (teacherFilter === "ALL" || s.teacher === teacherFilter) &&
+        (!q || s.name.includes(q))
+      );
+
+      const alerts = [];
+      state.students.forEach(s => {
+        if (teacherFilter !== "ALL" && s.teacher !== teacherFilter) return;
+        const key = `${dStr}_${s.id}`;
+        const rec = state.records[key];
+        if (rec && (rec.status === "지각" || rec.status === "결석")) {
+          alerts.push({ s, rec, key });
+          if (!rec.acked) {
+            triggerInAppAlert(
+              key,
+              s.teacher,
+              `${s.teacher} · ${s.name} ${rec.status}`,
+              `${s.day} ${s.slot} ${rec.time}`
+            );
+          }
+        }
+      });
+
+      const unackedCount = alerts.filter(a => !a.rec.acked).length;
+      document.getElementById("alertSummary").textContent =
+        `담당 선생님 알림 — 미확인 ${unackedCount}건 (10분↑ 지각·결석)`;
+
+      document.getElementById("alertCards").innerHTML = alerts.length === 0
+        ? `<div style="font-size:0.84rem; color:var(--muted);">오늘 발생한 지각·결석 알림이 없습니다.</div>`
+        : alerts.map(({ s, rec, key }) => {
+          const info = state.teachers?.[s.teacher] || { phone: "", topic: "" };
+          const cleanPhone = (info.phone || "").replace(/[^0-9+]/g, "");
+          const msgText = encodeURIComponent(`[클리닉 알림] ${s.teacher} 담당 ${s.name} 학생 ${s.day} ${s.slot} ${rec.status} (${rec.time})`);
+          const subLine = [
+            info.phone ? `연락처: ${info.phone}` : "연락처 미등록",
+            info.topic ? `ntfy:${info.topic}` : "푸시 미설정"
+          ].join(" · ");
+
+          return `
+            <div class="alert-card ${rec.acked ? "done" : ""}">
+              <div>
+                <div>
+                  <strong>${s.teacher}</strong> · <span class="pill p-${rec.status}">${rec.status}</span>
+                  <strong>${s.name}</strong> (${s.day} ${s.slot}, ${rec.time})
+                </div>
+                <div class="phone-sub">${subLine}</div>
+              </div>
+              <div style="display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;">
+                <button class="btn-kakao" onclick="shareKakaoAlert('${s.teacher}', '${s.name}', '${s.day}', '${s.slot}', '${rec.status}', '${rec.time}')">카톡</button>
+                ${cleanPhone ? `<a class="link-btn btn-sms" href="sms:${cleanPhone}?body=${msgText}">문자</a>` : ""}
+                ${rec.acked
+                  ? `<span style="font-size:0.78rem; color:var(--muted);">확인완료</span>`
+                  : `<button class="btn-navy" onclick="ackAlert('${key}')">알림확인</button>`}
+              </div>
+            </div>`;
+        }).join("");
+
+      const activeSlots = slotFilter === "ALL" ? SLOTS : [slotFilter];
+      const boardHtml = activeSlots.map(slot => {
+        const slotList = dayStudents.filter(s => s.slot === slot);
+        if (slotList.length === 0) return "";
+        const teachersInSlot = [...new Set(slotList.map(s => s.teacher))];
+
+        const blocksHtml = teachersInSlot.map(t => {
+          const tList = slotList.filter(s => s.teacher === t);
+          const tPhone = state.teachers?.[t]?.phone ? ` (${state.teachers[t].phone})` : "";
+          const rowsHtml = tList.map(s => {
+            const rec = state.records[`${dStr}_${s.id}`];
+            const status = rec ? rec.status : "미체크";
+            return `
+              <tr>
+                <td class="stu-name">${s.name}</td>
+                <td class="time-col">${rec ? rec.time : "-"}</td>
+                <td class="st-col"><span class="pill ${rec ? "p-" + status : "p-none"}">${status}</span></td>
+                <td class="act-col">
+                  <button class="btn-check" onclick="handleConfirm('${s.id}')">확인</button>
+                  <button class="btn-abs" onclick="setManualStatus('${s.id}', '결석')">결석</button>
+                  <button class="btn-ghost" onclick="setManualStatus('${s.id}', 'clear')">취소</button>
+                </td>
+              </tr>`;
+          }).join("");
+
+          return `
+            <div class="teacher-block">
+              <div class="teacher-bar"><span>${t}${tPhone}</span><span>${tList.length}명</span></div>
+              <table><tbody>${rowsHtml}</tbody></table>
+            </div>`;
+        }).join("");
+
+        return `
+          <div class="slot-group">
+            <div class="slot-head"><span>${slot} (${dayTimes[slot]}~)</span><span style="font-size:0.8rem; color:var(--muted);">${slotList.length}명</span></div>
+            ${blocksHtml}
+          </div>`;
+      }).join("");
+
+      document.getElementById("board").innerHTML = boardHtml ||
+        `<div style="background:#fff; border:1px solid var(--line); border-radius:12px; padding:24px; text-align:center; color:var(--muted);">선택한 조건의 학생 명단이 없습니다.</div>`;
+    }
+
+    buildTeacherFilter();
+    syncTimeInputs();
+    render();
+    initRealtime();
+  </script>
+</body>
+</html>
